@@ -128,6 +128,24 @@ class TableNumbersRowTests(unittest.TestCase):
         found = self.messages(doc)
         self.assertFalse(any('нумерацией граф' in m for m in found), found)
 
+    def test_row_min_height_counts_into_estimate(self):
+        # Явная высота строк (w:trHeight «atLeast») поднимает оценку высоты:
+        # таблица с высокими строками может не умещаться на странице, даже
+        # если оценка по тексту ячеек была низкой.
+        doc = make_doc()
+        table = add_labeled_table(doc, [['Стадия', 'Работы'], ['1', '2']]
+                                  + [[f'Этап {i}', 'Работы'] for i in range(1, 6)])
+        rule = self.rule()
+        slim = rule._estimate_height_cm(doc, table)
+        tr_tag = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}trHeight'
+        val_attr = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val'
+        for row in table.rows:
+            tr_pr = row._tr.get_or_add_trPr()
+            tr_pr.append(tr_pr.makeelement(tr_tag, {val_attr: '1247'}))
+        tall = rule._estimate_height_cm(doc, table)
+        self.assertGreater(tall, slim)
+        self.assertFalse(rule._estimated_fits_page(doc, table))
+
 
 if __name__ == '__main__':
     unittest.main()

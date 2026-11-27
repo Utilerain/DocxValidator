@@ -178,8 +178,32 @@ class TablesFormatRule(BaseRule):
                     lines = max(1, math.ceil(len(text) * self.CHAR_WIDTH_CM / text_width))
                     cell_height += lines * self.LINE_HEIGHT_CM * factor
                 row_height = max(row_height, cell_height)
+            # Заданная минимальная высота строки: «atLeast» поднимает строку,
+            # «exact» фиксирует её, даже если текст умещается ниже.
+            fixed_height = self._row_min_height_cm(row)
+            if fixed_height is not None:
+                row_height = max(row_height, fixed_height)
             total += row_height + self.CELL_PADDING_CM
         return total
+
+    @staticmethod
+    def _row_min_height_cm(row) -> Optional[float]:
+        """Заданная высота строки (w:trHeight) в см или None.
+
+        «atLeast» и отсутствие hRule — минимальная высота: строка может
+        вырасти от содержимого, но не сжаться ниже. «auto» — высоту задаёт
+        только содержимое, значение w:val игнорируется.
+        """
+        props = row._tr.find(qn('w:trPr'))
+        if props is None:
+            return None
+        height = props.find(qn('w:trHeight'))
+        if height is None or height.get(qn('w:hRule')) == 'auto':
+            return None
+        try:
+            return int(height.get(qn('w:val'))) / 567.0
+        except (TypeError, ValueError):
+            return None
 
     def _estimated_beyond_page(self, doc: Document, table) -> bool:
         """True, если оценённая высота таблицы заведомо больше страницы."""
