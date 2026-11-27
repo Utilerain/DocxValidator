@@ -33,6 +33,7 @@ from docx_rules.dashes import DashesRule
 from docx_rules.white_fill import WhiteFillRule
 from docx_rules.tz34_title import Tz34TitlePageRule
 from docx_rules.tz34_structure import Tz34StructureRule
+from docx_rules.tz34_heading_numbering import Tz34HeadingNumberingRule
 from docx_rules.tz34_text_format import Tz34TextFormatRule
 
 __all__ = [
@@ -46,5 +47,5 @@ __all__ = [
     'SourceReferencesRule', 'AppendixFormatRule', 'FiguresRule', 'TablesFormatRule',
     'FormulasRule', 'ListsFormatRule', 'DashesRule', 'WhiteFillRule',
     'BreaksAndPaginationRule', 'Tz34TitlePageRule', 'Tz34StructureRule',
-    'Tz34TextFormatRule',
+    'Tz34HeadingNumberingRule', 'Tz34TextFormatRule',
 ]
