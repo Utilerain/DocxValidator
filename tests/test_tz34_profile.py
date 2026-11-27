@@ -27,9 +27,13 @@ class Tz34ProfileTests(unittest.TestCase):
         self.assertNotIn('SectionFormatRule', names)
         self.assertNotIn('MainTextFormatRule', names)
         self.assertNotIn('TableOfContentsRule', names)
-        # Поля: правое 1 см (в образце — 1.0)
+        # Поля: правое 1 см (в образце — 1.0); нижнее допускается уменьшать
+        # ради заполнения страницы по высоте (множитель интервала 1,52)
         margins = [r for r in rules if isinstance(r, PageMarginsRule)]
         self.assertEqual([margins[0].left, margins[0].right], [3.0, 1.0])
+        self.assertEqual(margins[0].bottom_tolerance_cm, 0.15)
+        # Новое правило: неразрывный пробел после номера заголовка
+        self.assertIn('Tz34HeadingNumberingRule', names)
         # Повторяемая шапка таблиц не требуется (в образце таблицы короткие)
         tables_rule = [r for r in rules if isinstance(r, TablesFormatRule)][0]
         self.assertFalse(tables_rule.require_header_repeat)
@@ -37,6 +41,32 @@ class Tz34ProfileTests(unittest.TestCase):
     def test_unknown_profile_still_rejected(self):
         with self.assertRaises(ValueError):
             get_rules('tz-999')
+
+
+class Tz34MarginsTests(unittest.TestCase):
+    def make_doc_with_bottom(self, bottom_cm):
+        doc = Document()
+        section = doc.sections[0]
+        section.left_margin = Cm(3.0)
+        section.right_margin = Cm(1.0)
+        section.top_margin = Cm(2.0)
+        section.bottom_margin = Cm(bottom_cm)
+        return doc
+
+    def test_reduced_bottom_margin_allowed_for_page_fill(self):
+        # Нижнее поле 1.901 см — подгонка полосы текста под целое число строк.
+        rule = PageMarginsRule(left=3.0, right=1.0, top=2.0, bottom=2.0,
+                               bottom_tolerance_cm=0.15)
+        self.assertEqual(rule.check(self.make_doc_with_bottom(1.901)), [])
+
+    def test_reduced_bottom_margin_without_allowance_is_error(self):
+        rule = PageMarginsRule(left=3.0, right=1.0, top=2.0, bottom=2.0)
+        self.assertTrue(rule.check(self.make_doc_with_bottom(1.901)))
+
+    def test_too_small_bottom_margin_is_still_error(self):
+        rule = PageMarginsRule(left=3.0, right=1.0, top=2.0, bottom=2.0,
+                               bottom_tolerance_cm=0.15)
+        self.assertTrue(rule.check(self.make_doc_with_bottom(1.5)))
 
 
 class Tz34TitlePageRuleTests(unittest.TestCase):
