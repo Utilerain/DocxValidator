@@ -156,7 +156,29 @@ class ListsFormatRule(BaseRule):
                         rule_name=rule_name,
                         severity=Severity.ERROR,
                         location=loc,
-                        message=f"Маркер списка должен быть тире (–), а не '{lvl_text}'."
+                        message=f"Маркер списка должен быть тире (–), а не '{_display_char(lvl_text)}'."
+                    )
+                )
+            # Знак в конце пункта — как у ручных маркированных списков.
+            last_char = text[-1:]
+            if is_last:
+                if last_char not in ('.', ':'):
+                    violations.append(
+                        Violation(
+                            rule_name=rule_name,
+                            severity=Severity.WARNING,
+                            location=loc,
+                            message="В последнем пункте списка ставится точка."
+                        )
+                    )
+            elif last_char not in (';',):
+                violations.append(
+                    Violation(
+                        rule_name=rule_name,
+                        severity=Severity.WARNING,
+                        location=loc,
+                        message="Пункты маркированного списка заканчиваются точкой "
+                                "с запятой (кроме последнего)."
                     )
                 )
             # Знак в конце пункта — как у ручных маркированных списков.
