@@ -99,9 +99,12 @@ def tz_34_602_rules() -> List[BaseRule]:
     структура и порядок разделов по ГОСТ 34.602; текст Times New Roman 14 пт,
     интервал 1,5, по ширине, красная строка 1,25 см; поля правое 1 см; без
     обязательной сетки текста и нумерации страниц (в образце их нет).
+    Нижнее поле допускается уменьшать на 0,15 см: полосу текста подгоняют
+    под целое число строк (множитель интервала 1,52).
     """
     return [
-        PageMarginsRule(left=3.0, right=1.0, top=2.0, bottom=2.0),
+        PageMarginsRule(left=3.0, right=1.0, top=2.0, bottom=2.0,
+                        bottom_tolerance_cm=0.15),
         Tz34TitlePageRule(),
         Tz34StructureRule(),
         Tz34TextFormatRule(),
