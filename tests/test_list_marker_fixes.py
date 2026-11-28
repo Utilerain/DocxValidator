@@ -95,6 +95,15 @@ class ListMarkerFixTests(unittest.TestCase):
         self.assertIn('точкой с запятой', messages)
         self.assertIn('В последнем пункте списка ставится точка', messages)
 
+    def test_each_warning_is_reported_once(self):
+        # Регрессия: дублированный блок пунктуации в bullet-ветке выдавал
+        # каждое нарушение дважды (артефакт merge, пойман негативным тестом).
+        messages = self.messages(bullet_document(
+            items=('первый пункт.', 'второй пункт,')))
+        for message in messages:
+            self.assertEqual(1, messages.count(message),
+                             f'дублируется: {message}')
+
     def test_colon_before_list_is_required(self):
         messages = ' '.join(self.messages(bullet_document(lead='Система решает задачи')))
         self.assertIn('двоеточие', messages)

@@ -181,28 +181,6 @@ class ListsFormatRule(BaseRule):
                                 "с запятой (кроме последнего)."
                     )
                 )
-            # Знак в конце пункта — как у ручных маркированных списков.
-            last_char = text[-1:]
-            if is_last:
-                if last_char not in ('.', ':'):
-                    violations.append(
-                        Violation(
-                            rule_name=rule_name,
-                            severity=Severity.WARNING,
-                            location=loc,
-                            message="В последнем пункте списка ставится точка."
-                        )
-                    )
-            elif last_char not in (';',):
-                violations.append(
-                    Violation(
-                        rule_name=rule_name,
-                        severity=Severity.WARNING,
-                        location=loc,
-                        message="Пункты маркированного списка заканчиваются точкой "
-                                "с запятой (кроме последнего)."
-                    )
-                )
         elif num_fmt == 'decimal':
             last_char = text[-1:]
             if lvl_text == '%1)':
