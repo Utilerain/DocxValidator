@@ -63,7 +63,10 @@ def standard_rules() -> List[BaseRule]:
         FiguresRule(),
         TablesFormatRule(),
         FormulasRule(),
-        ListsFormatRule(),
+        # В образце ТЗ тире авто-списка стоит на красной строке 1,25 см
+        # (как красная строка основного текста), поэтому в стандартном
+        # профиле отступ пункта сверяется с 1,25 см, а не с 1,75 см.
+        ListsFormatRule(auto_dash_indent_cm=1.25),
         DashesRule(),
         WhiteFillRule(),
     ]
