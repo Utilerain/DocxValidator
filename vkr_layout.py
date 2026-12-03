@@ -65,6 +65,9 @@ def check_layout(doc, settings, layout, unavailable=None):
     paragraphs = classify_paragraphs(doc)
     if 'table-or-floating-shape' in layout.limitations:
         result.not_checked['VkrPageFill'].add('В карте Word нет надёжных границ таблиц или плавающих рисунков.')
+    if 'word-line-timeout' in layout.limitations:
+        for rule in ('VkrPageFill', 'VkrShortLines', 'VkrCitationPages'):
+            result.not_checked[rule].add('Word вернул частичную карту по лимиту времени.')
 
     def rows(index):
         return layout.lines.get(str(index + 1), [])
@@ -127,6 +130,7 @@ def check_body(paragraphs, rows, settings, layout, result, issue):
     chapter_pages = {}
     source_lines = defaultdict(list)
     section_rows = defaultdict(list)
+    missing_sections = set()
     content_seen = set()
     section = None
     theory = False
@@ -145,8 +149,10 @@ def check_body(paragraphs, rows, settings, layout, result, issue):
         if (text or has_visual) and not lines:
             if major or SUBHEADING.match(text) or p.is_toc_heading:
                 result.not_checked['VkrHeadingPages'].add(f'Нет строк заголовка {i + 1}.')
-            for rule in ('VkrPageFill', 'VkrCitationPages', 'VkrShortLines'):
-                if section is not None:
+            if section is not None:
+                missing_sections.add(section)
+                result.not_checked['VkrPageFill'].add(f'Нет строк или размеров рисунка для абзаца {i + 1}.')
+                for rule in ('VkrCitationPages', 'VkrShortLines') if text else ():
                     result.not_checked[rule].add(f'Нет строк абзаца {i + 1}.')
         if not lines:
             continue
@@ -212,7 +218,11 @@ def check_body(paragraphs, rows, settings, layout, result, issue):
             issue('VkrCitationPages', lines[1], 'одна ссылка на источник за страницу', len(lines),
                   f'Ссылка на источник [{number}] повторяется на этой странице.')
 
-    for lines in section_rows.values():
+    if any(flag in layout.limitations for flag in ('table-or-floating-shape', 'word-line-timeout')):
+        return
+    for section, lines in section_rows.items():
+        if section in missing_sections:
+            continue
         per_page = defaultdict(list)
         for line in lines:
             per_page[line.page].append(line)
@@ -220,8 +230,6 @@ def check_body(paragraphs, rows, settings, layout, result, issue):
         for page_no, page_lines in per_page.items():
             page = layout.pages[page_no]
             last = max(page_lines, key=lambda line: line.bottom)
-            if 'VkrPageFill' in result.not_checked:
-                continue
             if page_no == last_page:
                 filled = (last.bottom - page.top) / (page.bottom - page.top)
                 if filled < settings.min_fill:

@@ -27,18 +27,34 @@ try {
     $window.View.ShowFieldCodes = $false
     $doc.Repaginate()
     $selection = $word.Selection
-    $raw = [System.Collections.Generic.List[object]]::new()
+    $paragraphs = [System.Collections.Generic.List[object]]::new()
     $pages = @{}
     $limitations = [System.Collections.Generic.List[string]]::new()
-    $deadline = [DateTime]::UtcNow.AddSeconds(270)
-
     foreach ($para in $doc.Paragraphs) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'Word layout timed out while reading paragraphs' }
         $range = $para.Range
-        $visible = $range.Text.TrimEnd([char[]]@(7, 10, 12, 13))
         if ($range.Information(12)) { continue } # wdWithInTable
+        $paragraphs.Add(@{ range=$range; text=$range.Text.TrimEnd([char[]]@(7, 10, 12, 13)); lines=@() })
+    }
+    $priority = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($number in ($env:DOCXVALIDATOR_WORD_PRIORITY -split ',')) {
+        if ($number -match '^\d+$' -and [int]$number -lt $paragraphs.Count) {
+            $null = $priority.Add([int]$number)
+        }
+    }
+    $order = @(0..($paragraphs.Count - 1) | Sort-Object -Property @{Expression={ -not $priority.Contains($_) }},
+        @{Expression={ $_ }})
+    $deadline = [DateTime]::UtcNow.AddSeconds(245)
+    foreach ($ordinal in $order) {
+        if ([DateTime]::UtcNow -gt $deadline) { $limitations.Add('word-line-timeout'); break }
+        $paragraph = $paragraphs[$ordinal]
+        $range = $paragraph.range
+        $visible = $paragraph.text
         $lines = [System.Collections.Generic.List[object]]::new()
-        $shapes = @($range.InlineShapes | ForEach-Object { @{ start = $_.Range.Start; height = $_.Height } })
+        $inline = $range.InlineShapes
+        $shapes = @(for ($n = 1; $n -le $inline.Count; $n++) {
+            $shape = $inline.Item($n)
+            @{ start = $shape.Range.Start; height = $shape.Height; width = $shape.Width }
+        })
         if (-not [string]::IsNullOrWhiteSpace($visible) -or $shapes.Count -gt 0) {
             $pos = $range.Start
             $paraEnd = $range.End
@@ -83,7 +99,25 @@ try {
                 $pos = $end
             }
         }
-        $raw.Add(@{ text=$visible; lines=$lines.ToArray() })
+        if ($shapes.Count -gt 0 -and -not @($lines | Where-Object { $_.kind -eq 'figure' }).Count) {
+            foreach ($shape in $shapes) {
+                $anchor = $doc.Range($shape.start, $shape.start)
+                $physical = [int]$anchor.Information(3)
+                $style = $anchor.Sections.Item(1).PageSetup
+                $at = Get-Position $anchor $window
+                if ($at.y -ge 0 -and $at.x -ge 0) {
+                    if (-not $pages.ContainsKey($physical)) {
+                        $pages[$physical] = @{physical=$physical; displayed=[int]$anchor.Information(1)
+                            width=$style.PageWidth; height=$style.PageHeight; top=$style.TopMargin
+                            bottom=$style.PageHeight - $style.BottomMargin}
+                    }
+                    $lines.Add(@{page=$physical; text=''; y=$at.y; kind='figure'
+                        right=[Math]::Min($style.PageWidth, $at.x + $shape.width)
+                        bottom=[Math]::Min($style.PageHeight, $at.y + $shape.height)})
+                }
+            }
+        }
+        $paragraph.lines = $lines.ToArray()
     }
     $count = [int]$doc.ComputeStatistics(2) # wdStatisticPages
     for ($i = 1; $i -le $count; $i++) {
@@ -95,7 +129,8 @@ try {
             height=$style.PageHeight; top=$style.TopMargin; bottom=$style.PageHeight - $style.BottomMargin }
     }
     if ($doc.Tables.Count -gt 0 -or $doc.Shapes.Count -gt 0) { $limitations.Add('table-or-floating-shape') }
-    $payload = @{ paragraphs=$raw.ToArray(); pages=@($pages.Values | Sort-Object physical)
+    $payload = @{ paragraphs=@($paragraphs | ForEach-Object { @{ text=$_.text; lines=$_.lines } })
+        pages=@($pages.Values | Sort-Object physical)
         limitations=$limitations.ToArray(); engine=('Microsoft Word ' + $word.Version) }
     [IO.File]::WriteAllText($Output, ($payload | ConvertTo-Json -Depth 8 -Compress),
         [Text.UTF8Encoding]::new($false))

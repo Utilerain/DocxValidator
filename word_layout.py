@@ -11,6 +11,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from docx_rules.helpers import full_text
+from docx_rules.classification import classify_paragraphs
+from docx_rules.lists_format import ListsFormatRule
+from docx_rules.table_of_contents import toc_entries, toc_targets
 from layout_map import LayoutMap
 from vkr_layout import paragraph_items
 
@@ -36,6 +39,17 @@ def word_layout(source, doc):
         raise ValueError('Адаптер настольного Word доступен только на Windows.')
     script = Path(__file__).with_suffix('.ps1')
     original_digest = sha256(source.read_bytes()).hexdigest()
+    items = paragraph_items(doc)
+    paragraphs = classify_paragraphs(doc)
+    priority = set()
+    for key, _, _, targets in toc_targets(doc, paragraphs, toc_entries(doc, paragraphs)):
+        priority.add(key)
+        priority.update(str(target) for target in targets)
+    for intro, group in ListsFormatRule.auto_groups(paragraphs):
+        priority.update(str(index + 1) for index in group)
+        if intro is not None:
+            priority.add(str(intro + 1))
+    ordinals = ','.join(str(i) for i, (key, _) in enumerate(items) if key in priority)
     with TemporaryDirectory(prefix='docxvalidator-word-') as tmp:
         output = Path(tmp) / 'layout.json'
         # Pass paths in the environment so file names are never parsed as PowerShell code.
@@ -45,14 +59,13 @@ def word_layout(source, doc):
             ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand',
              b64encode(command.encode('utf-16-le')).decode('ascii')],
             env=dict(os.environ, DOCXVALIDATOR_WORD_SOURCE=str(source.resolve()),
-                     DOCXVALIDATOR_WORD_OUTPUT=str(output)),
+                     DOCXVALIDATOR_WORD_OUTPUT=str(output), DOCXVALIDATOR_WORD_PRIORITY=ordinals),
             capture_output=True, timeout=300, check=False,
         )
         if proc.returncode or not output.is_file():
             error = _powershell_error(proc.stderr)
             raise ValueError('Word не вернул карту раскладки.' + (f' {error}' if error else ''))
         data = json.loads(output.read_text(encoding='utf-8'))
-    items = paragraph_items(doc)
     expected = [_signature(full_text(p)) for _, p in items]
     actual = [_signature(row['text']) for row in data['paragraphs']]
     same_order = expected == actual
