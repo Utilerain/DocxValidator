@@ -18,6 +18,9 @@ class BreaksAndPaginationRule(BaseRule):
     # нумерованный («1. Общие сведения», «2.1. Назначение»), короткая строка.
     PARAGRAPH_HEADING_REGEX = re.compile(r'^\d+(?:\.\d+)*[.)]?\s+\S')
 
+    def __init__(self, report_widow_risk=True):
+        self.report_widow_risk = report_widow_risk
+
     @classmethod
     def _is_heading_after_gap(cls, paragraph) -> bool:
         """True, если за последовательностью пустых абзацев следует заголовок раздела."""
@@ -85,7 +88,8 @@ class BreaksAndPaginationRule(BaseRule):
                 violations.append(Violation(
                     rule_name, Severity.WARNING, location,
                     'У заголовка явно отключено keep_with_next: заголовок может остаться внизу страницы без текста.'))
-            if stripped and not getattr(paragraph, 'is_toc', False) and effective(paragraph, 'widow_control') is False:
+            if (self.report_widow_risk and stripped and not paragraph.is_toc
+                    and effective(paragraph, 'widow_control') is False):
                 violations.append(Violation(
                     rule_name, Severity.WARNING, location,
                     'Явно отключен запрет висячих строк (widow_control); проверьте пагинацию абзаца.'))
