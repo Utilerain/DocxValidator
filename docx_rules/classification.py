@@ -70,7 +70,8 @@ def classify_paragraphs(doc: Document) -> List:
             repeated = bool(entry[1] and (entry in toc_entries or
                             (entry[0] is None and any(e[1] == entry[1] for e in toc_entries))))
             boundary = _has_heading_style(p) or repeated or is_word_heading(text)
-            if text and not is_toc_line(text) and not toc_style and boundary:
+            has_internal_link = bool(p._p.xpath('./w:hyperlink[@w:anchor]'))
+            if text and not is_toc_line(text) and not toc_style and not has_internal_link and boundary:
                 in_toc = False
             elif text:
                 toc_entries.add(entry)

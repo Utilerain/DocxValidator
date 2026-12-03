@@ -47,7 +47,7 @@ class TableOfContentsRule(BaseRule):
     def _has_heading_settings(instruction: str) -> bool:
         return bool(re.search(r'\\o\s+"\s*\d+\s*-\s*\d+\s*"', instruction, re.I)
                     or re.search(r'\\t\s+"[^"\r\n]+"', instruction, re.I)
-                    or re.search(r'(?:^|\s)\\u(?:\s|$)', instruction, re.I))
+                    or re.search(r'(?:^|\s)\\[uf](?:\s|$)', instruction, re.I))
 
     def check(self, doc: Document) -> List[Violation]:
         rule_name = 'TableOfContentsRule'
@@ -73,7 +73,7 @@ class TableOfContentsRule(BaseRule):
             if not self._has_heading_settings(instruction):
                 violations.append(Violation(
                     rule_name, Severity.ERROR, location,
-                    'В поле TOC не задан источник заголовков (ожидается ключ \\o, \\t или \\u).'))
+                    'В поле TOC не задан источник заголовков (ожидается ключ \\o, \\t, \\u или \\f).'))
             if not cache.strip():
                 violations.append(Violation(
                     rule_name, Severity.ERROR, location,

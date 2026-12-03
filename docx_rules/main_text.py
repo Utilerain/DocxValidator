@@ -21,7 +21,8 @@ class MainTextFormatRule(BaseRule):
         target_space_before_pt: float = 0.0,
         target_space_after_pt: float = 0.0,
         allow_formatting_styles: bool = False,  # Разрешать ли bold/italic
-        indent_tolerance_cm: float = 0.05       # Допустимая погрешность отступа
+        indent_tolerance_cm: float = 0.05,
+        check_widow_control: bool = True,
     ):
         self.font_name = target_font_name
         self.font_size = target_font_size
@@ -31,6 +32,7 @@ class MainTextFormatRule(BaseRule):
         self.space_after_pt = target_space_after_pt
         self.allow_formatting_styles = allow_formatting_styles
         self.indent_tolerance_cm = indent_tolerance_cm
+        self.check_widow_control = check_widow_control
 
     def _get_effective_font_name(self, run, paragraph) -> Optional[str]:
         return effective(paragraph, 'name', run)
@@ -135,7 +137,7 @@ class MainTextFormatRule(BaseRule):
                 )
 
             # 5. Запрет висячих строк
-            if effective(paragraph, 'widow_control') is False:
+            if self.check_widow_control and effective(paragraph, 'widow_control') is False:
                 violations.append(
                     Violation(
                         rule_name=rule_name,

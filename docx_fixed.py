@@ -237,7 +237,7 @@ def create_fixed_docx(src_path: str, dst_path: str) -> Dict[str, int]:
     # заголовка ПРИЛОЖЕНИЕ не правится
     appendix_start_idx = None
     for idx, paragraph in enumerate(paragraphs):
-        if APPENDIX_HEADER_REGEX.match(paragraph.text.strip().upper()):
+        if not paragraph.is_toc and APPENDIX_HEADER_REGEX.match(paragraph.text.strip().upper()):
             appendix_start_idx = idx
             break
 

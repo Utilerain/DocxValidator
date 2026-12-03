@@ -49,7 +49,7 @@ def standard_rules() -> List[BaseRule]:
         PageMarginsRule(),
         TextGridRule(),
         TableOfContentsRule(),
-        MainTextFormatRule(),
+        MainTextFormatRule(check_widow_control=False),
         PageNumberingRule(),
         TitlePageRule(),
         SectionFormatRule(),
