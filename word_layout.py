@@ -1,0 +1,70 @@
+"""Адаптер настольного Word. Открывает проверяемый документ только для чтения."""
+
+from hashlib import sha256
+from base64 import b64encode
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+
+from docx_rules.helpers import full_text
+from layout_map import LayoutMap
+from vkr_layout import paragraph_items
+
+
+def _signature(text):
+    return re.sub(r'[\s\x00-\x1f\u00ad\ufffc]+', '', text).casefold()
+
+
+def word_layout(source, doc):
+    if os.name != 'nt':
+        raise ValueError('Адаптер настольного Word доступен только на Windows.')
+    script = Path(__file__).with_suffix('.ps1')
+    original_digest = sha256(source.read_bytes()).hexdigest()
+    with TemporaryDirectory(prefix='docxvalidator-word-') as tmp:
+        output = Path(tmp) / 'layout.json'
+        # Pass paths in the environment so file names are never parsed as PowerShell code.
+        command = ('& {\n' + script.read_text(encoding='utf-8')
+                   + '\n} -Source $env:DOCXVALIDATOR_WORD_SOURCE -Output $env:DOCXVALIDATOR_WORD_OUTPUT')
+        proc = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+             b64encode(command.encode('utf-16-le')).decode('ascii')],
+            env=dict(os.environ, DOCXVALIDATOR_WORD_SOURCE=str(source.resolve()),
+                     DOCXVALIDATOR_WORD_OUTPUT=str(output)),
+            capture_output=True, timeout=300, check=False,
+        )
+        if proc.returncode or not output.is_file():
+            lines = proc.stderr.decode(errors='replace').strip().splitlines()
+            raise ValueError('Word не вернул карту раскладки.' + (f' {lines[0]}' if lines else ''))
+        data = json.loads(output.read_text(encoding='utf-8'))
+    items = paragraph_items(doc)
+    expected = [_signature(full_text(p)) for _, p in items]
+    actual = [_signature(row['text']) for row in data['paragraphs']]
+    same_order = expected == actual
+    lines = []
+    cursor = 0
+    missing = 0
+    for idx, (key, _) in enumerate(items):
+        if same_order:
+            found = idx
+        elif not expected[idx]:
+            # Empty drawings are only bound when paragraph order is identical.
+            continue
+        else:
+            matches = [j for j in range(cursor, min(cursor + 20, len(actual)))
+                       if actual[j] == expected[idx]]
+            if not matches or (len(matches) > 1 and matches[0] != cursor):
+                missing += 1
+                continue
+            found = matches[0]
+            cursor = found + 1
+        lines.extend(dict(row, paragraph=key) for row in data['paragraphs'][found]['lines'])
+    if not lines:
+        raise ValueError('Не удалось сопоставить строки Word с абзацами DOCX.')
+    if missing:
+        data['limitations'].append(f'Не сопоставлено текстовых абзацев: {missing}.')
+    return LayoutMap.parse({'version': 1, 'source_sha256': original_digest, 'engine': data['engine'],
+                            'pages': data['pages'], 'lines': lines, 'limitations': data['limitations']},
+                           source, (key for key, _ in items))

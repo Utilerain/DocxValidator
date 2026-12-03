@@ -181,7 +181,7 @@ class SectionFormatRule(BaseRule):
                 check_after += 1
 
             if empty_count_after != 1 and not (self.use_layout and is_major and check_after < len(paragraphs)
-                   and self.SUBHEADING_REGEX.match(paragraphs[check_after].text.strip())
+                   and re.match(self.SUBHEADING_REGEX, paragraphs[check_after].text.strip())
                    and empty_count_after == self.after_chapter):
                 violations.append(
                     Violation(
