@@ -69,24 +69,38 @@ def word_layout(source, doc):
     expected = [_signature(full_text(p)) for _, p in items]
     actual = [_signature(row['text']) for row in data['paragraphs']]
     same_order = expected == actual
-    lines = []
+    matched = {}
     cursor = 0
     missing = 0
-    for idx, (key, _) in enumerate(items):
+    for idx, signature in enumerate(expected):
         if same_order:
             found = idx
-        elif not expected[idx]:
-            # Empty drawings are only bound when paragraph order is identical.
+        elif not signature:
             continue
         else:
             matches = [j for j in range(cursor, min(cursor + 20, len(actual)))
-                       if actual[j] == expected[idx]]
+                       if actual[j] == signature]
             if not matches or (len(matches) > 1 and matches[0] != cursor):
                 missing += 1
                 continue
             found = matches[0]
             cursor = found + 1
-        lines.extend(dict(row, paragraph=key) for row in data['paragraphs'][found]['lines'])
+        matched[idx] = found
+    bounds = [(-1, -1), *matched.items(), (len(expected), len(actual))]
+    for (xml_prev, word_prev), (xml_next, word_next) in zip(bounds, bounds[1:]):
+        if xml_next - xml_prev != word_next - word_prev:
+            continue
+        # A drawing can have no text. Align it by position only in a gap
+        # bounded by verified text matches with equal paragraph counts.
+        for idx in range(xml_prev + 1, xml_next):
+            found = word_prev + idx - xml_prev
+            word_rows = data['paragraphs'][found]['lines']
+            only_image = (actual[found] == '/' and any(row['kind'] == 'figure' for row in word_rows))
+            if not expected[idx] and (not actual[found] or only_image):
+                matched[idx] = found
+    lines = [dict(row, paragraph=items[idx][0])
+             for idx, found in sorted(matched.items())
+             for row in data['paragraphs'][found]['lines']]
     if not lines:
         raise ValueError('Не удалось сопоставить строки Word с абзацами DOCX.')
     if missing:
