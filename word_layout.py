@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 from docx_rules.helpers import full_text
 from layout_map import LayoutMap
@@ -16,6 +17,18 @@ from vkr_layout import paragraph_items
 
 def _signature(text):
     return re.sub(r'[\s\x00-\x1f\u00ad\ufffc]+', '', text).casefold()
+
+
+def _powershell_error(stderr):
+    text = stderr.decode(errors='replace').strip()
+    if text.startswith('#< CLIXML') and '<Objs' in text:
+        try:
+            xml = ElementTree.fromstring(text[text.index('<Objs'):])
+            text = ''.join(node.text or '' for node in xml if node.get('S') == 'Error')
+            text = text.replace('_x000D__x000A_', '\n')
+        except ElementTree.ParseError:
+            pass
+    return text.splitlines()[0] if text else ''
 
 
 def word_layout(source, doc):
@@ -36,8 +49,8 @@ def word_layout(source, doc):
             capture_output=True, timeout=300, check=False,
         )
         if proc.returncode or not output.is_file():
-            lines = proc.stderr.decode(errors='replace').strip().splitlines()
-            raise ValueError('Word не вернул карту раскладки.' + (f' {lines[0]}' if lines else ''))
+            error = _powershell_error(proc.stderr)
+            raise ValueError('Word не вернул карту раскладки.' + (f' {error}' if error else ''))
         data = json.loads(output.read_text(encoding='utf-8'))
     items = paragraph_items(doc)
     expected = [_signature(full_text(p)) for _, p in items]

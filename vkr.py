@@ -64,8 +64,17 @@ class VkrContentRule(BaseRule):
             sizes = []
             for xml in element.xpath('.//w:txbxContent/w:p'):
                 paragraph = Paragraph(xml, doc._body)
-                sizes.extend(effective(paragraph, 'size', run) for run in paragraph.runs if run.text.strip())
-            wrong = sorted({round(size.pt, 2) for size in sizes if size is not None and abs(size.pt - 10) > .1})
+                for run in paragraph.runs:
+                    if run.text.strip():
+                        size = effective(paragraph, 'size', run)
+                        sizes.append(size.pt if size is not None else None)
+            for run in element.xpath('.//*[local-name()="r" and namespace-uri()="http://schemas.openxmlformats.org/drawingml/2006/main"]'):
+                nodes = run.xpath('./*[local-name()="rPr"]/@sz')
+                if not nodes:
+                    nodes = run.xpath('../*[local-name()="pPr"]/*[local-name()="defRPr"]/@sz')
+                if run.xpath('./*[local-name()="t"]/text()'):
+                    sizes.append(int(nodes[0]) / 100 if nodes and nodes[0].isdigit() else None)
+            wrong = sorted({round(size, 2) for size in sizes if size is not None and abs(size - 10) > .1})
             if wrong:
                 violations.append(Violation('VkrDiagramFont', Severity.WARNING, f'Абзац {i}',
                     f'Шрифт блок-схемы должен быть 10 пт. Найдено: {wrong}.'))

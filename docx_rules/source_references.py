@@ -143,7 +143,7 @@ class SourceReferencesRule(BaseRule):
 
                 # Ссылка ставится в конце абзаца перед точкой
                 tail = text[end:].strip()
-                valid_tail = re.fullmatch(r'(?:\[\d+(?:,\s*с\.\s*\d+)?\]\s*)*\.?', tail)
+                valid_tail = re.fullmatch(r'(?:\[\d+(?:,\s*с\.\s*\d+)?\]\s*)*\.', tail)
                 if (self.strict_bibliography and not valid_tail) or (
                         not self.strict_bibliography and tail not in ("", ".")):
                     violations.append(

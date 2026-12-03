@@ -76,9 +76,11 @@ class ReferencesListRule(BaseRule):
         electronic_items = []
         seen_electronic = False
 
-        if self.vkr and self.vkr.min_sources is not None and len(items) < self.vkr.min_sources:
-            violations.append(Violation(rule_name, Severity.ERROR, 'Список источников',
-                f'Требуется не менее {self.vkr.min_sources} источников, найдено {len(items)}.'))
+        if self.vkr and self.vkr.min_sources is not None:
+            numbers = {int(match[1]) for _, text in items if (match := re.match(r'^(\d+)[.)]', text))}
+            if len(numbers) < self.vkr.min_sources:
+                violations.append(Violation(rule_name, Severity.ERROR, 'Список источников',
+                    f'Требуется не менее {self.vkr.min_sources} источников, найдено {len(numbers)} нумерованных записей.'))
 
         for expected, (p_num, text) in enumerate(items, 1):
             loc = f"Список источников, абзац {p_num} ('{text[:30]}...')"

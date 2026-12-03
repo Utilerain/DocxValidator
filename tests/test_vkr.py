@@ -70,7 +70,7 @@ class VkrTests(unittest.TestCase):
         doc.add_paragraph('Содержание')
         toc_entry(doc, 'Глава 2. Сокращение', 3, 'chapter-two')
         toc_entry(doc, 'Приложение', 4, 'missing')
-        p = doc.add_paragraph('Введение', style='Heading 1')
+        doc.add_paragraph('Введение', style='Heading 1')
         p = doc.add_paragraph('Глава 2. Полное название раздела', style='Heading 1')
         p._p.append(element('bookmarkStart', id=3, name='chapter-two'))
         self.assertEqual([True, True, True, False, False],
@@ -79,6 +79,18 @@ class VkrTests(unittest.TestCase):
         rule = TableOfContentsRule(linked_vkr=True)
         targets = [finding for finding in rule.check(doc) if 'закладке' in finding.message]
         self.assertEqual(1, len(targets))
+
+    def test_unfinished_appendix_entry_does_not_convert_body_to_appendix(self):
+        doc = Document()
+        doc.add_paragraph('Содержание')
+        toc_entry(doc, 'Введение', 3, 'intro')
+        doc.add_paragraph('Приложение')
+        heading = doc.add_paragraph('Введение', style='Heading 1')
+        heading._p.append(element('bookmarkStart', id=3, name='intro'))
+        doc.add_paragraph('Основной текст.')
+        paragraphs = classify_paragraphs(doc)
+        self.assertTrue(paragraphs[2].is_toc)
+        self.assertFalse(any(p.is_appendix for p in paragraphs))
 
     def test_map_hash_and_unavailable_status(self):
         doc = Document()
@@ -93,6 +105,10 @@ class VkrTests(unittest.TestCase):
             LayoutMap.parse(data, source, ['1'])
             self.assertIn(run([str(source), '--vkr', '--report-json', str(report)]), (0, 1))
             self.assertEqual(set(RULES), set(json.loads(report.read_text(encoding='utf-8'))['not_checked']))
+            layout_file = Path(tmp) / 'layout.json'
+            layout_file.write_text(json.dumps(data), encoding='utf-8')
+            self.assertIn(run([str(source), '--layout-map', str(layout_file), '--report-json', str(report)]), (0, 1))
+            self.assertEqual('fixture', json.loads(report.read_text(encoding='utf-8'))['layout_engine'])
             source.write_bytes(b'changed')
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
                 LayoutMap.parse(data, source, ['1'])

@@ -27,8 +27,6 @@ CITATION = re.compile(r'\[(\d+)(?:,\s*с\.\s*\d+)?\]')
 
 def paragraph_items(doc):
     paragraphs = classify_paragraphs(doc)
-    if 'table-or-floating-shape' in layout.limitations:
-        result.not_checked['VkrPageFill'].add('В карте Word нет надёжных границ таблиц или плавающих рисунков.')
     items = [(str(i), p) for i, p in enumerate(paragraphs, 1)]
     items.extend((key, p) for key, p in toc_entries(doc, paragraphs) if key.startswith('toc-'))
     by_element = {paragraph._p: (key, paragraph) for key, paragraph in items}
@@ -65,6 +63,8 @@ def check_layout(doc, settings, layout, unavailable=None):
             result.not_checked[rule].add(unavailable or 'Карта страниц не предоставлена.')
         return result
     paragraphs = classify_paragraphs(doc)
+    if 'table-or-floating-shape' in layout.limitations:
+        result.not_checked['VkrPageFill'].add('В карте Word нет надёжных границ таблиц или плавающих рисунков.')
 
     def rows(index):
         return layout.lines.get(str(index + 1), [])
@@ -143,6 +143,8 @@ def check_body(paragraphs, rows, settings, layout, result, issue):
         # Empty layout rows only describe the section geometry.
         has_visual = bool(p._p.xpath('.//w:drawing | .//w:pict'))
         if (text or has_visual) and not lines:
+            if major or SUBHEADING.match(text) or p.is_toc_heading:
+                result.not_checked['VkrHeadingPages'].add(f'Нет строк заголовка {i + 1}.')
             for rule in ('VkrPageFill', 'VkrCitationPages', 'VkrShortLines'):
                 if section is not None:
                     result.not_checked[rule].add(f'Нет строк абзаца {i + 1}.')

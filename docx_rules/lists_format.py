@@ -447,6 +447,7 @@ class ListsFormatRule(BaseRule):
                 next_idx = group[-1] + 1
                 links_to_body = (next_idx < len(paragraphs) and next_idx not in auto_map
                                  and paragraphs[next_idx].text.strip()
+                                 and not paragraphs[next_idx].is_special
                                  and effective(paragraphs[group[-1]], 'keep_with_next') is True)
                 if missing_next or missing_lines or links_to_body:
                     violations.append(Violation(rule_name, Severity.WARNING, f'Абзац {group[0] + 1}',

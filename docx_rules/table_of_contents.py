@@ -19,8 +19,13 @@ PAGE_SUFFIX = re.compile(r'(?:\t|\.{2,}|…)\s*(\d+)\s*$')
 def toc_entries(doc, paragraphs):
     results = [(str(i), p) for i, p in enumerate(paragraphs, 1)
                if p.is_toc and not p.is_toc_heading and full_text(p).strip()]
-    for i, xml in enumerate(doc.element.body.xpath(
-            './w:sdt[w:sdtPr/w:docPartObj/w:docPartGallery]/w:sdtContent//w:p'), 1):
+    controls = doc.element.body.xpath('./w:sdt[w:sdtPr/w:docPartObj/w:docPartGallery]')
+    contents = []
+    for control in controls:
+        gallery = control.xpath('./w:sdtPr/w:docPartObj/w:docPartGallery')[0].get(qn('w:val'), '')
+        if gallery.casefold() in ('table of contents', 'оглавления', 'оглавление'):
+            contents.extend(control.xpath('./w:sdtContent//w:p'))
+    for i, xml in enumerate(contents, 1):
         p = Paragraph(xml, doc._body)
         if full_text(p).strip() and full_text(p).strip().upper() not in ('СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ'):
             results.append((f'toc-{i}', p))

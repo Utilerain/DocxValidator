@@ -1,6 +1,7 @@
 param([string]$Source, [string]$Output)
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $word = New-Object -ComObject Word.Application
 $doc = $null
 
@@ -87,7 +88,7 @@ try {
     $count = [int]$doc.ComputeStatistics(2) # wdStatisticPages
     for ($i = 1; $i -le $count; $i++) {
         if ($pages.ContainsKey($i)) { continue }
-        $range = $doc.GoTo(1,1,$i)
+        $range = $doc.GoTo([ref]1,[ref]1,[ref]$i)
         if ([int]$range.Information(3) -ne $i) { throw "Cannot identify Word page $i" }
         $style = $range.Sections.Item(1).PageSetup
         $pages[$i] = @{ physical=$i; displayed=[int]$range.Information(1); width=$style.PageWidth
@@ -99,6 +100,6 @@ try {
     [IO.File]::WriteAllText($Output, ($payload | ConvertTo-Json -Depth 8 -Compress),
         [Text.UTF8Encoding]::new($false))
 } finally {
-    if ($null -ne $doc) { $doc.Close(0) }
-    $word.Quit(0)
+    if ($null -ne $doc) { $doc.Close([ref]0) }
+    $word.Quit([ref]0)
 }

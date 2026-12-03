@@ -122,7 +122,9 @@ def _measure(args, source, doc, *, fixed=False):
     from word_layout import word_layout
     try:
         return word_layout(source, doc), None
-    except (OSError, ValueError, TimeoutExpired) as error:
+    except TimeoutExpired:
+        return None, 'Word не завершил извлечение строк за 5 минут.'
+    except (OSError, ValueError) as error:
         return None, str(error)
 
 
