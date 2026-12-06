@@ -6,7 +6,7 @@ from typing import List
 from docx import Document
 from docx.oxml.ns import qn
 
-from docx_rules.helpers import is_heading, is_toc_line, is_word_heading, style_chain
+from docx_rules.helpers import effective, is_heading, is_toc_line, is_word_heading, style_chain
 
 
 # Заголовок приложения: «ПРИЛОЖЕНИЕ», «Приложение А», «Приложение А. Название»,
@@ -70,7 +70,13 @@ def classify_paragraphs(doc: Document) -> List:
             repeated = bool(entry[1] and (entry in toc_entries or
                             (entry[0] is None and any(e[1] == entry[1] for e in toc_entries))))
             boundary = _has_heading_style(p) or repeated or is_word_heading(text)
-            if text and not is_toc_line(text) and not toc_style and boundary:
+            has_internal_link = bool(p._p.xpath('./w:hyperlink[@w:anchor]'))
+            explicit_break = bool(effective(p, 'page_break_before') or (i and classified[i-1]._p.xpath(
+                './/w:br[@w:type="page"] | ./w:pPr/w:sectPr')))
+            appendix_placeholder = (bool(toc_entries) and bool(APPENDIX_START_REGEX.match(text))
+                                    and not repeated and not explicit_break and not _has_heading_style(p))
+            if (text and not is_toc_line(text) and not toc_style and not has_internal_link
+                    and not appendix_placeholder and boundary):
                 in_toc = False
             elif text:
                 toc_entries.add(entry)

@@ -2,6 +2,7 @@
 
 import re
 import math
+from collections import Counter
 
 from docx import Document
 from typing import List
@@ -34,6 +35,10 @@ class SourceReferencesRule(BaseRule):
     CHARS_PER_LINE = 70
     LINES_PER_PAGE = 28
 
+    def __init__(self, actual_pages=False, strict_bibliography=False):
+        self.actual_pages = actual_pages
+        self.strict_bibliography = strict_bibliography
+
     def check(self, doc: Document) -> List[Violation]:
         violations: List[Violation] = []
         rule_name = "SourceReferencesRule"
@@ -42,6 +47,7 @@ class SourceReferencesRule(BaseRule):
 
         # Номера записей библиографии (для сверки со ссылками [N])
         bibliography = {}
+        counts = Counter()
         electronic = set()
         in_refs = False
         for paragraph in paragraphs:
@@ -60,6 +66,7 @@ class SourceReferencesRule(BaseRule):
             if item_match:
                 num = int(item_match.group(1))
                 bibliography[num] = text
+                counts[num] += 1
                 if self.ELECTRONIC_REGEX.search(text):
                     electronic.add(num)
 
@@ -72,7 +79,8 @@ class SourceReferencesRule(BaseRule):
             if not text.strip():
                 continue
 
-            if re.match(self.STOP_SECTION_REGEX, text.strip().upper()):
+            if (re.match(self.STOP_SECTION_REGEX, text.strip().upper())
+                    or re.match(self.BIBLIOGRAPHY_HEADER_REGEX, text.strip().upper())):
                 break  # Список литературы и приложения не содержат ссылок-цитирований
 
             if self.CODE_LINE_REGEX.match(text):
@@ -111,7 +119,7 @@ class SourceReferencesRule(BaseRule):
                 # Сверка с библиографией: источник должен присутствовать в списке
                 num_match = re.match(self.VALID_LINK_REGEX, content)
                 num = int(re.match(r'\d+', content).group(0))
-                if bibliography and num not in bibliography:
+                if (bibliography or self.strict_bibliography) and num not in bibliography:
                     violations.append(
                         Violation(
                             rule_name=rule_name,
@@ -120,6 +128,9 @@ class SourceReferencesRule(BaseRule):
                             message=f"Источник [{num}] отсутствует в списке источников (нумерованная запись не найдена)."
                         )
                     )
+                elif self.strict_bibliography and counts[num] > 1:
+                    violations.append(Violation(rule_name, Severity.ERROR, loc,
+                        f'Ссылка [{num}] неоднозначна: найдено записей в библиографии — {counts[num]}.'))
                 elif num in electronic and num_match.group(1):
                     violations.append(
                         Violation(
@@ -132,7 +143,9 @@ class SourceReferencesRule(BaseRule):
 
                 # Ссылка ставится в конце абзаца перед точкой
                 tail = text[end:].strip()
-                if tail not in ("", "."):
+                valid_tail = re.fullmatch(r'(?:\[\d+(?:,\s*с\.\s*\d+)?\]\s*)*\.', tail)
+                if (self.strict_bibliography and not valid_tail) or (
+                        not self.strict_bibliography and tail not in ("", ".")):
                     violations.append(
                         Violation(
                             rule_name=rule_name,
@@ -152,6 +165,9 @@ class SourceReferencesRule(BaseRule):
                             message=f"Перед ссылкой '[{content}]' должен быть пробел."
                         )
                     )
+
+        if self.actual_pages:
+            return violations
 
         # В теоретическом разделе ссылки должны присутствовать на каждой странице
         chapter_paragraphs = []

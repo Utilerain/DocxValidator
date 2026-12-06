@@ -43,22 +43,21 @@ PROFILE_TZ_34_602 = "tz-34-602"
 PROFILE_NAMES = (PROFILE_STANDARD, PROFILE_GOST_19_201, PROFILE_TZ_34_602)
 
 
-def standard_rules() -> List[BaseRule]:
+def standard_rules(vkr=None, *, has_layout=False) -> List[BaseRule]:
     """Возвращает новый набор общих правил при каждом вызове."""
-    return [
-        PageMarginsRule(),
+    rules = [
+        PageMarginsRule(right=1.0, vkr=vkr) if vkr else PageMarginsRule(),
         TextGridRule(),
-        TableOfContentsRule(),
-        MainTextFormatRule(),
+        TableOfContentsRule(linked_vkr=vkr is not None),
+        MainTextFormatRule(check_widow_control=False),
         PageNumberingRule(),
         TitlePageRule(),
-        SectionFormatRule(),
-        BreaksAndPaginationRule(),
-        SectionPageFillRule(),
-        ReferencesListRule(),
+        SectionFormatRule(after_chapter=vkr.after_chapter, use_layout=True) if vkr else SectionFormatRule(),
+        BreaksAndPaginationRule(report_widow_risk=not has_layout),
+        ReferencesListRule(vkr=vkr),
         IntroductionContentRule(),
         ParagraphConclusionRule(),
-        SourceReferencesRule(),
+        SourceReferencesRule(actual_pages=vkr is not None, strict_bibliography=vkr is not None),
         AppendixFormatRule(),
         FiguresRule(),
         TablesFormatRule(),
@@ -66,10 +65,16 @@ def standard_rules() -> List[BaseRule]:
         # В образце ТЗ тире авто-списка стоит на красной строке 1,25 см
         # (как красная строка основного текста), поэтому в стандартном
         # профиле отступ пункта сверяется с 1,25 см, а не с 1,75 см.
-        ListsFormatRule(auto_dash_indent_cm=1.25),
+        ListsFormatRule(auto_dash_indent_cm=1.25, vkr=vkr is not None),
         DashesRule(),
         WhiteFillRule(),
     ]
+    if vkr is None:
+        rules.insert(8, SectionPageFillRule())
+    else:
+        from vkr import VkrContentRule
+        rules.append(VkrContentRule(vkr))
+    return rules
 
 
 def gost_19_201_rules() -> List[BaseRule]:
@@ -132,13 +137,17 @@ _PROFILE_FACTORIES: Dict[str, Callable[[], List[BaseRule]]] = {
 }
 
 
-def get_rules(profile: str = PROFILE_STANDARD) -> List[BaseRule]:
+def get_rules(profile: str = PROFILE_STANDARD, *, vkr=None, has_layout=False) -> List[BaseRule]:
     """Возвращает правила профиля или сообщает о неизвестном имени."""
     try:
         factory = _PROFILE_FACTORIES[profile]
     except KeyError as error:
         choices = ", ".join(PROFILE_NAMES)
         raise ValueError(f"Неизвестный профиль '{profile}'. Доступны: {choices}.") from error
+    if vkr is not None:
+        if profile != PROFILE_STANDARD:
+            raise ValueError('Вариант ВКР доступен только для профиля standard.')
+        return standard_rules(vkr, has_layout=has_layout)
     return factory()
 
 

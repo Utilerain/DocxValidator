@@ -6,6 +6,7 @@ from docx import Document
 from typing import List
 
 from docx_rules.base import BaseRule, Severity, Violation
+from docx_rules.classification import classify_paragraphs
 
 
 class ReferencesListRule(BaseRule):
@@ -14,6 +15,9 @@ class ReferencesListRule(BaseRule):
     URL_REGEX = r'(https?://[^\s]+|www\.[^\s]+|\[?электронный\s+ресурс\]?)'
     ACCESS_DATE_REGEX = r'дата\s+обращения:?\s*\d{2}\.\d{2}\.\d{4}'
     PERIODICAL_KEYWORDS = ['ЖУРНАЛ', 'ВЕСТНИК', 'ИЗВЕСТИЯ', 'ПЕРИОДИЧЕСКОЕ ИЗДАНИЕ', 'ВЫП.']
+
+    def __init__(self, vkr=None):
+        self.vkr = vkr
 
     def _get_sort_key(self, text: str) -> str:
         cleaned = re.sub(r'^\d+[\.\)]\s*', '', text).strip()
@@ -25,7 +29,10 @@ class ReferencesListRule(BaseRule):
         rule_name = "ReferencesListRule"
 
         ref_header_idx = None
-        for idx, p in enumerate(doc.paragraphs):
+        paragraphs = classify_paragraphs(doc)
+        for idx, p in enumerate(paragraphs):
+            if p.is_toc or p.is_title_page:
+                continue
             text = p.text.strip().upper()
             if re.match(self.HEADER_REGEX, text) and len(text) < 100:
                 ref_header_idx = idx
@@ -42,8 +49,8 @@ class ReferencesListRule(BaseRule):
             return violations
 
         items = []
-        for p_idx in range(ref_header_idx + 1, len(doc.paragraphs)):
-            p = doc.paragraphs[p_idx]
+        for p_idx in range(ref_header_idx + 1, len(paragraphs)):
+            p = paragraphs[p_idx]
             text = p.text.strip()
             if not text:
                 continue
@@ -69,7 +76,13 @@ class ReferencesListRule(BaseRule):
         electronic_items = []
         seen_electronic = False
 
-        for p_num, text in items:
+        if self.vkr and self.vkr.min_sources is not None:
+            numbers = {int(match[1]) for _, text in items if (match := re.match(r'^(\d+)[.)]', text))}
+            if len(numbers) < self.vkr.min_sources:
+                violations.append(Violation(rule_name, Severity.ERROR, 'Список источников',
+                    f'Требуется не менее {self.vkr.min_sources} источников, найдено {len(numbers)} нумерованных записей.'))
+
+        for expected, (p_num, text) in enumerate(items, 1):
             loc = f"Список источников, абзац {p_num} ('{text[:30]}...')"
 
             if not re.match(r'^\d+[\.\)]\s*', text):
@@ -84,6 +97,18 @@ class ReferencesListRule(BaseRule):
 
             clean_text = re.sub(r'^\d+[\.\)]\s*', '', text).strip()
             is_electronic = bool(re.search(self.URL_REGEX, text, re.IGNORECASE))
+            number = re.match(r'^(\d+)[.)]', text)
+            if self.vkr and number:
+                source_number = int(number[1])
+                if source_number != expected:
+                    violations.append(Violation(rule_name, Severity.ERROR, loc,
+                        f'Ожидается номер записи {expected}, найден {source_number}.'))
+                if self.vkr.min_source_year and source_number not in self.vkr.exempt_source_numbers:
+                    record = re.split(r'https?://|дата\s+обращения', clean_text, maxsplit=1, flags=re.I)[0]
+                    years = re.findall(r'(?<![\d.])(?:18|19|20)\d{2}(?!\d)', record)
+                    if not years or int(years[-1]) < self.vkr.min_source_year:
+                        violations.append(Violation(rule_name, Severity.WARNING, loc,
+                            f'Проверьте год публикации. Требуется {self.vkr.min_source_year} или новее.'))
 
             if is_electronic:
                 seen_electronic = True

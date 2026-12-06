@@ -15,6 +15,10 @@ class SectionFormatRule(BaseRule):
     MAJOR_HEADER_REGEX = r'^(ГЛАВА\s+\d+|СОДЕРЖАНИЕ|ОГЛАВЛЕНИЕ|ВВЕДЕНИЕ|ЗАКЛЮЧЕНИЕ|БИБЛИОГРАФИЯ|СПИСОК\s+(ИСТОЧНИКОВ|ЛИТЕРАТУРЫ|ИСПОЛЬЗОВАННЫХ\s+ИСТОЧНИКОВ)|ПРИЛОЖЕНИЕ)'
     SUBHEADING_REGEX = r'^\d+(\.\d+)+\.?\s+'
 
+    def __init__(self, after_chapter=1, use_layout=False):
+        self.after_chapter = after_chapter
+        self.use_layout = use_layout
+
     def _is_empty(self, paragraph) -> bool:
         return not paragraph.text.strip()
 
@@ -119,7 +123,7 @@ class SectionFormatRule(BaseRule):
                         message="Крупные разделы (Глава, Содержание, Введение, Заключение, Список источников) должны начинаться с новой страницы."
                     )
                 )
-            elif is_sub and starts_new_page:
+            elif is_sub and idx > 0 and starts_new_page:
                 violations.append(
                     Violation(
                         rule_name=rule_name,
@@ -144,14 +148,18 @@ class SectionFormatRule(BaseRule):
                     empty_count_before += 1
                     check_i -= 1
 
-                if after_chapter:
-                    if empty_count_before != 1:
+                if self.use_layout and empty_count_before == 0:
+                    # Карта страниц определяет, находится ли заголовок наверху страницы.
+                    pass
+                elif after_chapter:
+                    if empty_count_before != self.after_chapter:
                         violations.append(
                             Violation(
                                 rule_name=rule_name,
                                 severity=Severity.WARNING,
                                 location=loc,
-                                message=f"После названия главы перед параграфом должен быть ровно 1 Enter (обнаружено пустых строк: {empty_count_before})."
+                                message=f"После названия главы перед параграфом должно быть "
+                                        f"{self.after_chapter} Enter (обнаружено пустых строк: {empty_count_before})."
                             )
                         )
                 else:
@@ -172,7 +180,9 @@ class SectionFormatRule(BaseRule):
                 empty_count_after += 1
                 check_after += 1
 
-            if empty_count_after != 1:
+            if empty_count_after != 1 and not (self.use_layout and is_major and check_after < len(paragraphs)
+                   and re.match(self.SUBHEADING_REGEX, paragraphs[check_after].text.strip())
+                   and empty_count_after == self.after_chapter):
                 violations.append(
                     Violation(
                         rule_name=rule_name,

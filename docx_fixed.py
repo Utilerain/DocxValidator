@@ -193,7 +193,7 @@ def _set_text_grid(section) -> None:
     section._sectPr.append(grid)
 
 
-def create_fixed_docx(src_path: str, dst_path: str) -> Dict[str, int]:
+def create_fixed_docx(src_path: str, dst_path: str, *, vkr=None) -> Dict[str, int]:
     """
     Создаёт исправленную копию документа (оригинал не изменяется).
     Возвращает статистику применённых исправлений.
@@ -207,6 +207,21 @@ def create_fixed_docx(src_path: str, dst_path: str) -> Dict[str, int]:
         "убрана белая заливка": 0,
         "заменено длинное тире": 0,
     }
+
+    if vkr is not None:
+        from docx_rules.page_margins import PageMarginsRule
+        rule = PageMarginsRule(right=1.0, vkr=vkr)
+        for section, targets in zip(doc.sections, rule.targets(doc)):
+            changed = False
+            for name, target in zip(('left_margin', 'right_margin', 'top_margin', 'bottom_margin'), targets):
+                value = getattr(section, name)
+                if target is not None and (value is None or abs(value.cm - target) > rule.tolerance_cm):
+                    setattr(section, name, Cm(target))
+                    changed = True
+            stats["поля страницы"] += int(changed)
+        doc.save(dst_path)
+        clear_python_docx_metadata(dst_path)
+        return stats
 
     # 1. Поля страницы
     for section in doc.sections:
@@ -237,7 +252,7 @@ def create_fixed_docx(src_path: str, dst_path: str) -> Dict[str, int]:
     # заголовка ПРИЛОЖЕНИЕ не правится
     appendix_start_idx = None
     for idx, paragraph in enumerate(paragraphs):
-        if APPENDIX_HEADER_REGEX.match(paragraph.text.strip().upper()):
+        if not paragraph.is_toc and APPENDIX_HEADER_REGEX.match(paragraph.text.strip().upper()):
             appendix_start_idx = idx
             break
 

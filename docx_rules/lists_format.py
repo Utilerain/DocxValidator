@@ -30,7 +30,7 @@ class ListsFormatRule(BaseRule):
     NUMBERING_DASHES = ('–',)
 
     def __init__(self, auto_dash_indent_cm: float = 1.75, manual_indent_cm: float = 1.75,
-                 check_manual_items: bool = True):
+                 check_manual_items: bool = True, vkr=False):
         # Отступ пунктов авто-списка: левый 0 см и «красная строка» на позиции
         # маркера (в образце ТЗ тире стоит на красной строке 1,25 см, в МДК — 1,75).
         self.auto_dash_indent_cm = auto_dash_indent_cm
@@ -39,6 +39,7 @@ class ListsFormatRule(BaseRule):
         # во всех профилях: в ТЗ по ГОСТ 34.602 одноуровневые «N. …» — это
         # заголовки разделов, а не списки.
         self.check_manual_items = check_manual_items
+        self.vkr = vkr
 
     @staticmethod
     def _item_kind(text: str):
@@ -118,6 +119,11 @@ class ListsFormatRule(BaseRule):
             return None
         for num in numbering.iter(qn('w:num')):
             if num.get(qn('w:numId')) == str(num_id):
+                for override in num.findall(qn('w:lvlOverride')):
+                    if override.get(qn('w:ilvl')) == str(ilvl):
+                        level = override.find(qn('w:lvl'))
+                        if level is not None:
+                            return level
                 abstract = num.find(qn('w:abstractNumId'))
                 if abstract is None:
                     return None
@@ -210,22 +216,31 @@ class ListsFormatRule(BaseRule):
         # Отступ: left = 0/отсутствует и красная строка 1.75 см
         left = effective(paragraph, 'left_indent')
         first = effective(paragraph, 'first_line_indent')
-        if left is None and first is None:
-            level_ppr = lvl.find(qn('w:pPr'))
+        level_ppr = lvl.find(qn('w:pPr'))
+        if (left is None and first is None) or self.vkr:
             ind = level_ppr.find(qn('w:ind')) if level_ppr is not None else None
             if ind is not None:
                 from docx.shared import Twips
                 left_val = ind.get(qn('w:left')) or ind.get(qn('w:start'))
                 hang_val = ind.get(qn('w:hanging'))
                 first_val = ind.get(qn('w:firstLine'))
-                if left_val is not None:
+                if left is None and left_val is not None:
                     left = Twips(int(left_val))
-                if hang_val is not None:
+                if first is None and hang_val is not None:
                     first = Twips(-int(hang_val))
-                elif first_val is not None:
+                elif first is None and first_val is not None:
                     first = Twips(int(first_val))
         left_cm = left.cm if left is not None else 0.0
         first_cm = first.cm if first is not None else 0.0
+        if self.vkr and num_fmt == 'bullet':
+            marker_cm = left_cm + first_cm
+            text_cm = self._list_tab(paragraph, level_ppr, marker_cm, left_cm)
+            if (abs(marker_cm - 1.25) > self.INDENT_TOLERANCE_CM
+                    or abs(text_cm - 1.75) > self.INDENT_TOLERANCE_CM):
+                violations.append(Violation(rule_name, Severity.WARNING, loc,
+                    f'Ожидаются позиции маркера 1,25 см и текста 1,75 см '
+                    f'(расчёт по XML: {marker_cm:.2f} см и {text_cm:.2f} см).'))
+            return
         if (abs(left_cm) > self.INDENT_TOLERANCE_CM
                 or abs(first_cm - self.auto_dash_indent_cm) > self.INDENT_TOLERANCE_CM):
             violations.append(
@@ -238,6 +253,57 @@ class ListsFormatRule(BaseRule):
                             f"(фактически: левый {round(left_cm, 2)} см, красная строка {round(first_cm, 2)} см)."
                 )
             )
+
+    @staticmethod
+    def _list_tab(paragraph, level_ppr, marker_cm, left_cm):
+        stops = {}
+        sources = [level_ppr, *(s.element.find(qn('w:pPr'))
+                   for s in reversed(list(style_chain(paragraph.style)))),
+                   paragraph._p.find(qn('w:pPr'))]
+        for props in filter(lambda node: node is not None, sources):
+            for tab in props.findall('./' + qn('w:tabs') + '/' + qn('w:tab')):
+                stops[int(tab.get(qn('w:pos')))] = tab.get(qn('w:val'))
+        candidates = [pos * 2.54 / 1440 for pos, kind in stops.items()
+                      if kind in ('num', 'left', 'start') and pos * 2.54 / 1440 > marker_cm]
+        if left_cm > marker_cm:
+            candidates.append(left_cm)
+        return min(candidates) if candidates else marker_cm
+
+    @classmethod
+    def auto_groups(cls, paragraphs, auto_map=None):
+        """Индексы вводного абзаца и пунктов одной смежной группы."""
+        if auto_map is None:
+            auto_map = {}
+            for i, p in enumerate(paragraphs):
+                if (p.is_appendix or re.match(r'^СПИСОК\s+(ИСТОЧНИКОВ|ЛИТЕРАТУРЫ)', p.text.strip(), re.I)
+                        and not p.is_toc):
+                    break
+                if not p.is_toc and not p.is_title_page and p.text.strip() and not cls._is_heading_paragraph(p):
+                    number = cls._num_pr(p)
+                    if number is not None:
+                        auto_map[i] = number
+        group = []
+        for idx, number in sorted(auto_map.items()):
+            if group and (idx != group[-1] + 1 or number != auto_map[group[-1]]
+                          or paragraphs[group[-1]]._p.getnext() is not paragraphs[idx]._p):
+                yield cls._group_intro(paragraphs, auto_map, group[0]), group
+                group = []
+            group.append(idx)
+        if group:
+            yield cls._group_intro(paragraphs, auto_map, group[0]), group
+
+    @classmethod
+    def _group_intro(cls, paragraphs, auto_map, first):
+        if first == 0:
+            return None
+        idx = first - 1
+        p = paragraphs[idx]
+        if (idx not in auto_map and p._p.getnext() is paragraphs[first]._p
+                and not (p.is_title_page or p.is_toc or cls._is_heading_paragraph(p)
+                         or is_heading(p.text.strip()) or cls._item_kind(p.text.strip()))
+                and cls.TRAILING_JUNK_REGEX.sub('', p.text.strip()).endswith(':')):
+            return idx
+        return None
 
     def _check_item(self, paragraphs, idx, kind, is_last, violations):
         rule_name = "ListsFormatRule"
@@ -370,6 +436,24 @@ class ListsFormatRule(BaseRule):
             elif self._item_kind(text):
                 item_indices.add(idx)
 
+        if self.vkr:
+            for intro, group in self.auto_groups(paragraphs, auto_map):
+                for idx in group:
+                    self._check_auto_item(doc, paragraphs, idx, *auto_map[idx], idx == group[-1], violations)
+                chain = ([intro] if intro is not None else []) + group
+                missing_next = any(effective(paragraphs[i], 'keep_with_next') is not True for i in chain[:-1])
+                missing_lines = any('\n' in paragraphs[i].text
+                                    and effective(paragraphs[i], 'keep_together') is not True for i in group)
+                next_idx = group[-1] + 1
+                links_to_body = (next_idx < len(paragraphs) and next_idx not in auto_map
+                                 and paragraphs[next_idx].text.strip()
+                                 and not paragraphs[next_idx].is_special
+                                 and effective(paragraphs[group[-1]], 'keep_with_next') is True)
+                if missing_next or missing_lines or links_to_body:
+                    violations.append(Violation(rule_name, Severity.WARNING, f'Абзац {group[0] + 1}',
+                        'Проверьте связность списка: keepNext нужен до предпоследнего пункта, '
+                        'keepLines — для многострочных пунктов. Последний пункт не связывайте с основным текстом.'))
+
         # Авто-списки Word (номер генерируется через numPr/numbering.xml)
         for idx in sorted(auto_map):
             paragraph = paragraphs[idx]
@@ -384,7 +468,8 @@ class ListsFormatRule(BaseRule):
                              and auto_map[next_item_idx][1] == ilvl)
             is_last = not has_next_same
 
-            self._check_auto_item(doc, paragraphs, idx, num_id, ilvl, is_last, violations)
+            if not self.vkr:
+                self._check_auto_item(doc, paragraphs, idx, num_id, ilvl, is_last, violations)
 
             prev_item_idx = idx - 1
             while prev_item_idx >= 0 and not paragraphs[prev_item_idx].text.strip():

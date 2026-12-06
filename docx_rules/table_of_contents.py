@@ -8,12 +8,126 @@ from docx.oxml.ns import qn
 from typing import List, Optional
 
 from docx_rules.base import BaseRule, Severity, Violation
-from docx_rules.helpers import full_text, has_field, is_heading, is_toc_line
-from docx_rules.classification import classify_paragraphs
+from docx.text.paragraph import Paragraph
+from docx_rules.helpers import effective, full_text, has_field, is_heading, is_toc_line, style_chain
+from docx_rules.classification import classify_paragraphs, _toc_entry_key
+
+
+PAGE_SUFFIX = re.compile(r'(?:\t|\.{2,}|…)\s*(\d+)\s*$')
+
+
+def toc_entries(doc, paragraphs):
+    results = [(str(i), p) for i, p in enumerate(paragraphs, 1)
+               if p.is_toc and not p.is_toc_heading and full_text(p).strip()]
+    controls = doc.element.body.xpath('./w:sdt[w:sdtPr/w:docPartObj/w:docPartGallery]')
+    contents = []
+    for control in controls:
+        gallery = control.xpath('./w:sdtPr/w:docPartObj/w:docPartGallery')[0].get(qn('w:val'), '')
+        if gallery.casefold() in ('table of contents', 'оглавления', 'оглавление'):
+            contents.extend(control.xpath('./w:sdtContent//w:p'))
+    for i, xml in enumerate(contents, 1):
+        p = Paragraph(xml, doc._body)
+        if full_text(p).strip() and full_text(p).strip().upper() not in ('СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ'):
+            results.append((f'toc-{i}', p))
+    return results
+
+
+def toc_targets(doc, paragraphs, entries):
+    bookmarks = {}
+    headings = {}
+    for i, paragraph in enumerate(paragraphs, 1):
+        if paragraph.is_toc or paragraph.is_title_page:
+            continue
+        for node in paragraph._p.xpath('.//w:bookmarkStart'):
+            bookmarks.setdefault(node.get(qn('w:name')), []).append(i)
+        text = full_text(paragraph).strip()
+        if is_heading(text):
+            headings.setdefault(toc_key(text), []).append(i)
+    for entry_id, paragraph in entries:
+        anchors = {node.get(qn('w:anchor')) for node in paragraph._p.xpath('.//w:hyperlink[@w:anchor]')}
+        if anchors:
+            targets = [i for anchor in anchors for i in bookmarks.get(anchor, [])]
+            yield entry_id, paragraph, anchors, targets if len(anchors) == 1 else []
+        else:
+            yield entry_id, paragraph, anchors, headings.get(toc_key(full_text(paragraph)), [])
+
+
+def toc_key(text):
+    number, title = _toc_entry_key(text.strip())
+    chapter = re.match(r'^глава\s+(\d+)\b', title)
+    return ('глава', chapter[1]) if chapter else ('номер', number) if number else ('текст', title)
 
 
 class TableOfContentsRule(BaseRule):
     """Требует автоматическое поле TOC с настройкой заголовков и сохранённым результатом."""
+    def __init__(self, linked_vkr=False):
+        self.linked_vkr = linked_vkr
+
+    def _vkr_entries(self, doc, fields):
+        paragraphs = classify_paragraphs(doc)
+        entries = toc_entries(doc, paragraphs)
+        violations = [] if fields else self._heading_violations(doc)
+        positions = set()
+        used_targets = set()
+
+        def issue(location, message):
+            violations.append(Violation('TableOfContentsRule', Severity.ERROR, location, message))
+
+        if not entries:
+            issue('Оглавление', 'В оглавлении отсутствуют записи.')
+        for entry_id, paragraph, anchors, targets in toc_targets(doc, paragraphs, entries):
+            text = full_text(paragraph).strip()
+            loc = f'Оглавление, абзац {entry_id}'
+            page_number = PAGE_SUFFIX.search(text)
+            if anchors and len(targets) != 1:
+                issue(loc, 'Внутренняя ссылка должна вести к одной существующей закладке в тексте.')
+            if not fields and not anchors and (targets or page_number):
+                issue(loc, 'Для завершённого раздела нужна внутренняя ссылка.')
+            if len(targets) == 1:
+                if targets[0] in used_targets:
+                    issue(loc, 'Несколько строк оглавления ведут к одному разделу.')
+                used_targets.add(targets[0])
+                if not page_number:
+                    issue(loc, 'У завершённого раздела отсутствует номер страницы.')
+            elif page_number and not anchors and not fields:
+                issue(loc, 'У записи без соответствующего раздела не должно быть номера страницы.')
+            if re.search(r'\.{3,}|(?:\.\s+){3,}\.|…\s*\d+$', text):
+                issue(loc, 'Цепочки точек набраны вручную. Используйте заполнитель табуляции.')
+            for name in ('left_indent', 'right_indent', 'first_line_indent'):
+                indent = effective(paragraph, name)
+                if indent is not None and abs(indent.pt) > 1:
+                    issue(loc, 'Отступы пункта оглавления должны быть нулевыми.')
+                    break
+            number = re.match(r'^(?:Глава\s+)?\d+(?:\.\d+)*[.)]?([^\S\r\n]*)(?=[^\d.\s])',
+                              text, re.I)
+            if number and number[1] not in (' ', '\u00a0'):
+                issue(loc, 'После номера раздела должен стоять один пробел.')
+            if page_number:
+                stops = self._right_tabs(paragraph)
+                if len(stops) != 1 or '\t' not in page_number[0]:
+                    issue(loc, 'Для номера страницы нужен один правый табулятор с заполнителем.')
+                positions.update(stops)
+        if len(positions) > 1:
+            issue('Оглавление', 'Правые табуляторы записей должны стоять на одной позиции.')
+        return violations
+
+    @staticmethod
+    def _right_tabs(paragraph):
+        stops = {}
+        sources = [style.element for style in reversed(list(style_chain(paragraph.style)))]
+        for element in [*sources, paragraph._p]:
+            props = element.find(qn('w:pPr'))
+            if props is None:
+                continue
+            for tab in props.findall('./' + qn('w:tabs') + '/' + qn('w:tab')):
+                stops[tab.get(qn('w:pos'))] = (tab.get(qn('w:val')), tab.get(qn('w:leader')))
+        return {position for position, (align, leader) in stops.items()
+                if position and align == 'right' and leader not in (None, 'none')}
+
+    def _heading_violations(self, doc):
+        return [item for item in self._legacy_check(doc)
+                if item.location.startswith('Заголовок оглавления')
+                or (item.location == 'Документ' and 'Содержание' in item.message)]
     @staticmethod
     def _toc_fields(doc: Document):
         fields = []
@@ -47,12 +161,14 @@ class TableOfContentsRule(BaseRule):
     def _has_heading_settings(instruction: str) -> bool:
         return bool(re.search(r'\\o\s+"\s*\d+\s*-\s*\d+\s*"', instruction, re.I)
                     or re.search(r'\\t\s+"[^"\r\n]+"', instruction, re.I)
-                    or re.search(r'(?:^|\s)\\u(?:\s|$)', instruction, re.I))
+                    or re.search(r'(?:^|\s)\\[uf](?:\s|$)', instruction, re.I))
 
     def check(self, doc: Document) -> List[Violation]:
         rule_name = 'TableOfContentsRule'
         fields = self._toc_fields(doc)
         if not fields:
+            if self.linked_vkr:
+                return self._vkr_entries(doc, fields)
             has_manual_heading = any(
                 p.text.strip().upper() in ('СОДЕРЖАНИЕ', 'ОГЛАВЛЕНИЕ') for p in doc.paragraphs)
             return [Violation(
@@ -73,7 +189,7 @@ class TableOfContentsRule(BaseRule):
             if not self._has_heading_settings(instruction):
                 violations.append(Violation(
                     rule_name, Severity.ERROR, location,
-                    'В поле TOC не задан источник заголовков (ожидается ключ \\o, \\t или \\u).'))
+                    'В поле TOC не задан источник заголовков (ожидается ключ \\o, \\t, \\u или \\f).'))
             if not cache.strip():
                 violations.append(Violation(
                     rule_name, Severity.ERROR, location,
@@ -84,10 +200,9 @@ class TableOfContentsRule(BaseRule):
                     'В сохранённом результате TOC не найдены номера страниц; обновите оглавление в Word.'))
 
         # Автоматическое поле не отменяет требования к видимому заголовку оглавления.
-        for item in self._legacy_check(doc):
-            if item.location.startswith('Заголовок оглавления') or (
-                    item.location == 'Документ' and 'Содержание' in item.message):
-                violations.append(item)
+        violations.extend(self._heading_violations(doc))
+        if self.linked_vkr:
+            violations.extend(self._vkr_entries(doc, fields))
         return violations
 
     def _legacy_check(self, doc: Document) -> List[Violation]:
